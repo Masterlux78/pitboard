@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pitboard Race Display</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Saira+Condensed:ital,wght@1,800&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: one column - LED-panel on top like a product shot, control panel below */
+:root{
+  --bg:#0b0c10; --panel:#14161d; --line:#262a36; --fg:#e9ebf2; --muted:#8b91a6;
+  --accent:#3d6dff; --red:#ff2a3a; --green:#25e08a;
+  --display:"Saira Condensed","Arial Narrow",sans-serif;
+  --body:"Inter",system-ui,sans-serif;
+  --pixel:"Silkscreen",ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--body)}
+.wrap{max-width:1040px;margin:0 auto;padding-block:28px 60px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:28px}
+header.top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font:12px var(--pixel);letter-spacing:.35em;color:var(--muted)}
+h1{margin:0;font:italic 800 clamp(34px,6vw,56px)/1 var(--display);text-transform:uppercase;letter-spacing:.01em}
+h1 span{color:var(--red)}
+.stage{position:relative;padding:clamp(10px,3vw,34px);border-radius:14px;background:radial-gradient(120% 80% at 50% 0%,#1a1d27 0%,#0b0c10 70%)}
+.frame{background:#000;border-radius:6px;padding:1.2%;box-shadow:0 0 0 1px #1d1f27,0 30px 60px -20px #000,0 40px 90px -30px rgba(61,109,255,.35)}
+#led{display:block;width:100%;aspect-ratio:2/1;max-width:100%}
+.stage:fullscreen{display:flex;align-items:center;justify-content:center;background:#000;padding:0;border-radius:0}
+.stage:fullscreen .frame{width:min(100vw,200vh);box-shadow:none}
+.status{display:flex;flex-wrap:wrap;gap:8px 18px;font:11px var(--pixel);color:var(--muted);letter-spacing:.06em}
+.status b{font-weight:400}
+.ok{color:var(--green)} .warn{color:#ffb020} .err{color:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;display:grid;gap:12px;align-content:start;min-width:0}
+.card h2{margin:0;font:11px var(--pixel);letter-spacing:.2em;color:var(--muted);text-transform:uppercase}
+.card p{margin:0;color:var(--muted);font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+button,.chip{font:600 13px var(--body);color:var(--fg);background:#1d2029;border:1px solid var(--line);border-radius:999px;padding:7px 13px;cursor:pointer}
+button:hover,.chip:hover{border-color:#3a4052}
+button:focus-visible,input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.chip[aria-pressed="true"]{background:var(--green);color:#04140b;border-color:var(--green)}
+button.primary{background:var(--red);border-color:var(--red);color:#fff}
+label.tog{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;cursor:pointer}
+label.tog input{position:absolute;opacity:0;pointer-events:none}
+label.tog span{width:38px;height:22px;border-radius:99px;background:#2a2e3a;position:relative;flex:none;transition:background .15s}
+label.tog span::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+label.tog input:checked+span{background:var(--green)}
+label.tog input:checked+span::after{transform:translateX(16px)}
+input[type=range]{width:100%;accent-color:var(--green)}
+.row{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+footer{color:var(--muted);font-size:12px}
+footer a{color:var(--fg)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="brand">PITBOARD</div>
+      <h1>Race <span>display</span></h1>
+    </div>
+    <button id="fs" type="button">Fuld skærm</button>
+  </header>
+
+  <div class="stage" id="stage">
+    <div class="frame"><canvas id="led" width="1280" height="640" aria-label="LED-display med F1-data"></canvas></div>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Skærme mellem løb</h2>
+      <p>Displayet roterer mellem de valgte skærme, når der ikke kører en session.</p>
+      <div class="chips" id="screens"></div>
+      <div class="row"><span>Skift hvert</span><span id="rotv"></span></div>
+      <input type="range" id="rot" min="5" max="30" step="1">
+    </section>
+
+    <section class="card">
+      <h2>Under et løb</h2>
+      <p>Forsink live-timingen, så den passer med din stream.</p>
+      <div class="chips" id="delays"></div>
+      <label class="tog">Race alerts (overhalinger, flag, safety car)<input type="checkbox" id="alerts"><span></span></label>
+      <div class="row"><span>Lysstyrke</span><span id="briv"></span></div>
+      <input type="range" id="bri" min="30" max="100" step="5">
+    </section>
+
+    <section class="card">
+      <h2>Prøv det</h2>
+      <p>Kør et simuleret løb på 40 omgange med de rigtige kørere, eller fyr en enkelt alert af.</p>
+      <div class="chips"><button class="primary" id="demo" type="button">Start demo-løb</button></div>
+      <div class="chips" id="tests"></div>
+    </section>
+  </div>
+
+  <footer>Data: kalender, resultater og stillinger fra <a href="https://api.jolpi.ca" target="_blank" rel="noopener">Jolpica F1</a>, live timing fra <a href="https://openf1.org" target="_blank" rel="noopener">OpenF1</a>, vejr fra <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Uofficielt fanprojekt, ikke tilknyttet Formula 1.</footer>
+</div>
+
+<script>
+"use strict";
+/* ============ LED framebuffer ============ */
+const W = 128, H = 64, FONT = 'Silkscreen';
+const hex = h => { h = String(h || '888888').replace('#', ''); return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)]; };
+const C = {
+  white: hex('e6ebff'), blue: hex('3d6dff'), sky: hex('6fb2ff'), dim: hex('2c46a8'),
+  red: hex('ff2a3a'), green: hex('25e08a'), yellow: hex('ffd21f'), grey: hex('7d84a0'),
+  band: hex('10228a'), scbg: hex('06361c'), vscbg: hex('2c2400'), redbg: hex('3a0408')
+};
+const fb = new Uint8ClampedArray(W * H * 3);
+const clear = () => fb.fill(0);
+function px(x, y, c) { if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 3; fb[i] = c[0]; fb[i+1] = c[1]; fb[i+2] = c[2]; }
+function rect(x, y, w, h, c) { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) px(i, j, c); }
+function line(y, c, step = 1) { for (let x = 0; x < W; x += step) px(x, y, c); }
+const clean = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+
+/* text: rasterise the pixel font to an offscreen canvas and copy lit pixels */
+const tc = document.createElement('canvas'); tc.width = 512; tc.height = 48;
+const tx = tc.getContext('2d', { willReadFrequently: true });
+const MET = {};
+const setFont = s => tx.font = `${s}px "${FONT}", monospace`;
+function metrics(size) {
+  if (MET[size]) return MET[size];
+  setFont(size); tx.clearRect(0, 0, 512, 48); tx.fillStyle = '#fff'; tx.textBaseline = 'alphabetic';
+  const base = Math.round(size * 1.4); tx.fillText('H', 2, base);
+  const d = tx.getImageData(0, 0, 60, 48).data; let top = 0;
+  outer: for (let y = 0; y < 48; y++) for (let x = 0; x < 60; x++) if (d[(y*60+x)*4+3] > 127) { top = y; break outer; }
+  return MET[size] = { base, top, cap: base - top };
+}
+function tw(str, size = 8) { setFont(size); return Math.round(tx.measureText(clean(str)).width); }
+function text(str, x, y, col, size = 8, align = 'left') {
+  str = clean(str); if (!str) return 0;
+  const m = metrics(size); setFont(size);
+  const w = Math.ceil(tx.measureText(str).width);
+  if (align === 'center') x = Math.round(x - w / 2); else if (align === 'right') x = x - w + 1;
+  const ww = Math.min(512, w + 2), hh = Math.min(48 - m.top, m.cap + Math.ceil(size * 0.35));
+  tx.clearRect(0, 0, 512, 48); tx.fillStyle = '#fff'; tx.textBaseline = 'alphabetic'; tx.fillText(str, 0, m.base);
+  const d = tx.getImageData(0, m.top, ww, hh).data;
+  for (let j = 0; j < hh; j++) for (let i = 0; i < ww; i++) if (d[(j*ww+i)*4+3] > 127) px(x + i, y + j, col);
+  return w;
+}
+function marquee(str, x0, y, col, maxW = W - x0 - 1) {
+  const w = tw(str);
+  if (w <= maxW) return text(str, x0, y, col);
+  const span = w + 24, off = Math.floor(performance.now() / 55) % span;
+  const save = fb.slice();
+  text(str, x0 - off, y, col); text(str, x0 - off + span, y, col);
+  // restore anything left of x0 / right of maxW
+  for (let j = y; j < y + 8; j++) for (let i = 0; i < W; i++) if (i < x0 || i > x0 + maxW) { const k = (j*W+i)*3; fb[k] = save[k]; fb[k+1] = save[k+1]; fb[k+2] = save[k+2]; }
+}
+const fit = (str, maxW, sizes = [16, 8]) => sizes.find(s => tw(str, s) <= maxW) || sizes[sizes.length - 1];
+
+/* flags: horizontal / vertical stripes or 7x5 grids */
+const PAL = { R:'d8102a', W:'ffffff', B:'1c3a9e', G:'009246', Y:'ffd000', K:'111111', M:'8a1538', L:'74acdf', O:'ff8a00' };
+const FLAGS = {};
+const addFlag = (keys, def) => keys.forEach(k => FLAGS[k.toUpperCase()] = def);
+addFlag(['Dutch','Netherlands','NED'], ['h','ae1c28','ffffff','21468b']);
+addFlag(['Monegasque','Monaco','MON'], ['h','ce1126','ffffff']);
+addFlag(['Spanish','Spain','ESP'], ['h','aa151b','f1bf00','f1bf00','aa151b']);
+addFlag(['Mexican','Mexico','MEX'], ['v','006847','ffffff','ce1126']);
+addFlag(['Italian','Italy','ITA'], ['v','009246','ffffff','ce2b37']);
+addFlag(['French','France','FRA'], ['v','0055a4','ffffff','ef4135']);
+addFlag(['German','Germany','GER'], ['h','111111','dd0000','ffce00']);
+addFlag(['Belgian','Belgium','BEL'], ['v','111111','fdda24','ef3340']);
+addFlag(['Austrian','Austria','AUT'], ['h','ed2939','ffffff','ed2939']);
+addFlag(['Hungarian','Hungary','HUN'], ['h','ce2939','ffffff','477050']);
+addFlag(['Canadian','Canada','CAN'], ['v','ff0000','ffffff','ffffff','ff0000']);
+addFlag(['Argentine','Argentinian','Argentina','ARG'], ['h','74acdf','ffffff','74acdf']);
+addFlag(['Thai','Thailand','THA'], ['h','a51931','f4f5f8','2d2a4a','f4f5f8','a51931']);
+addFlag(['Azerbaijan','AZE'], ['h','0092bc','e4002b','00af66']);
+addFlag(['Singapore','SGP'], ['h','ef3340','ffffff']);
+addFlag(['Polish','Poland','POL'], ['h','ffffff','dc143c']);
+addFlag(['British','UK','United Kingdom','GBR'], ['WBBRBBW','BWBRBWB','RRRRRRR','BWBRBWB','WBBRBBW']);
+addFlag(['Japanese','Japan','JPN'], ['WWWWWWW','WWWRWWW','WWRRRWW','WWWRWWW','WWWWWWW']);
+addFlag(['American','USA','United States'], ['BBBRRRR','BBBWWWW','BBBRRRR','WWWWWWW','RRRRRRR']);
+addFlag(['Australian','Australia','AUS'], ['BRBBBBB','RRRBBWB','BRBBBBB','BBBBWBB','BBBBBBB']);
+addFlag(['New Zealander','New Zealand','NZL'], ['BRBBBBB','RRRBBRB','BRBBBBB','BBBBRBB','BBBBBBB']);
+addFlag(['Brazilian','Brazil','BRA'], ['GGGYGGG','GGYBYGG','GYBBBYG','GGYBYGG','GGGYGGG']);
+addFlag(['Finnish','Finland','FIN'], ['WWBWWWW','WWBWWWW','BBBBBBB','WWBWWWW','WWBWWWW']);
+addFlag(['Danish','Denmark','DEN'], ['RRWRRRR','RRWRRRR','WWWWWWW','RRWRRRR','RRWRRRR']);
+addFlag(['Swedish','Sweden','SWE'], ['BBYBBBB','BBYBBBB','YYYYYYY','BBYBBBB','BBYBBBB']);
+addFlag(['Chinese','China','CHN'], ['RYRRRRR','RRYRRRR','RYRRRRR','RRRRRRR','RRRRRRR']);
+addFlag(['UAE','United Arab Emirates'], ['RGGGGGG','RGGGGGG','RWWWWWW','RKKKKKK','RKKKKKK']);
+addFlag(['Qatar','QAT'], ['WWMMMMM','WMMMMMM','WWMMMMM','WMMMMMM','WWMMMMM']);
+addFlag(['Saudi Arabia','KSA'], ['GGGGGGG','GWWWWWG','GGGGGGG','GGGWGGG','GGGGGGG']);
+addFlag(['Bahrain','BRN'], ['WWRRRRR','WRRRRRR','WWRRRRR','WRRRRRR','WWRRRRR']);
+function drawFlag(key, x, y) {
+  const f = FLAGS[clean(key)];
+  if (!f) { rect(x, y, 7, 5, C.grey); return; }
+  if (f[0] === 'h' || f[0] === 'v') {
+    const cols = f.slice(1).map(hex), n = cols.length;
+    for (let j = 0; j < 5; j++) for (let i = 0; i < 7; i++) px(x+i, y+j, cols[f[0] === 'h' ? Math.floor(j*n/5) : Math.floor(i*n/7)]);
+  } else {
+    for (let j = 0; j < 5; j++) for (let i = 0; i < 7; i++) px(x+i, y+j, hex(PAL[f[j][i]]));
+  }
+}
+
+/* teams */
+const TEAMS = {
+  red_bull:['RED BULL','3671c6'], ferrari:['FERRARI','e8002d'], mercedes:['MERCEDES','27f4d2'],
+  mclaren:['MCLAREN','ff8000'], aston_martin:['ASTON','229971'], alpine:['ALPINE','ff87bc'],
+  williams:['WILLIAMS','1868db'], haas:['HAAS','b6babd'], rb:['RB','6692ff'], racing_bulls:['RB','6692ff'],
+  sauber:['SAUBER','52e252'], audi:['AUDI','e0e0e0'], cadillac:['CADILLAC','c9a04a']
+};
+const team = id => { const t = TEAMS[id] || [clean(id).slice(0, 8), '888888']; return { short: t[0], color: hex(t[1]) }; };
+
+/* ============ LED renderer ============ */
+const cv = document.getElementById('led'), ctx = cv.getContext('2d');
+const sm = document.createElement('canvas'); sm.width = W; sm.height = H;
+const sctx = sm.getContext('2d'), img = sctx.createImageData(W, H);
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(256, Math.round(r.width * dpr)); cv.width = w; cv.height = Math.round(w / 2);
+}
+window.addEventListener('resize', resize);
+function present() {
+  const cw = cv.width, ch = cv.height, p = cw / W, r = p * 0.4, b = settings.brightness / 100;
+  ctx.fillStyle = '#040405'; ctx.fillRect(0, 0, cw, ch);
+  const off = new Path2D(), lit = new Map();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 3, cx = (x + .5) * p, cy = (y + .5) * p;
+    if (fb[i] | fb[i+1] | fb[i+2]) {
+      const k = `rgb(${fb[i]*b|0},${fb[i+1]*b|0},${fb[i+2]*b|0})`;
+      let path = lit.get(k); if (!path) lit.set(k, path = new Path2D());
+      path.moveTo(cx + r, cy); path.arc(cx, cy, r, 0, 6.2832);
+    } else { off.moveTo(cx + r * .8, cy); off.arc(cx, cy, r * .8, 0, 6.2832); }
+  }
+  ctx.fillStyle = '#15161b'; ctx.fill(off);
+  for (const [k, path] of lit) { ctx.fillStyle = k; ctx.fill(path); }
+  for (let i = 0, j = 0; i < fb.length; i += 3, j += 4) { img.data[j] = fb[i]*b; img.data[j+1] = fb[i+1]*b; img.data[j+2] = fb[i+2]*b; img.data[j+3] = 255; }
+  sctx.putImageData(img, 0, 0);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .38;
+  ctx.filter = `blur(${Math.max(2, p * 1.3)}px)`; ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(sm, 0, 0, cw, ch); ctx.restore();
+}
+
+/* ============ settings ============ */
+const SCREENS = { countdown:'Nedtælling', results:'Seneste resultat', drivers:'Kørere', teams:'Konstruktører' };
+const DEFAULTS = { screens:{countdown:true,results:true,drivers:true,teams:true}, rotate:10, delay:0, alerts:true, brightness:90 };
+let settings = structuredClone(DEFAULTS);
+try { const s = JSON.parse(localStorage.getItem('pitboard') || 'null'); if (s) settings = { ...settings, ...s, screens: { ...settings.screens, ...(s.screens || {}) } }; } catch {}
+const save = () => { try { localStorage.setItem('pitboard', JSON.stringify(settings)); } catch {} };
+
+/* ============ data ============ */
+const J = 'https://api.jolpi.ca/ergast/f1', OF = 'https://api.openf1.org/v1';
+const state = { next:null, weather:'', last:null, drivers:null, teams:null, roster:null, src:{ schedule:'…', live:'…' } };
+const SNAPSHOT = window.PITBOARD_SNAPSHOT || null;   // baked data for hosts that block outside requests
+async function getJSON(u) {
+  try { const r = await fetch(u); if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; } return await r.json(); }
+  catch (e) {
+    const k = u.startsWith(J) ? u.slice(J.length) : null;
+    if (SNAPSHOT && k && SNAPSHOT.data[k]) { state.snapshot = SNAPSHOT.at; return SNAPSHOT.data[k]; }
+    throw e;
+  }
+}
+const shortRace = n => clean(n).replace(' GRAND PRIX', ' GP');
+const SESS = [['FirstPractice','FP1',60],['SecondPractice','FP2',60],['ThirdPractice','FP3',60],['SprintQualifying','SPRINT Q',45],['SprintShootout','SPRINT Q',45],['Sprint','SPRINT',60],['Qualifying','QUALI',60]];
+const at = o => new Date(`${o.date}T${o.time || '12:00:00Z'}`).getTime();
+function sessionsOf(r) { const out = SESS.filter(([k]) => r[k]).map(([k, l, d]) => ({ label:l, start:at(r[k]), dur:d*6e4, race:r })); out.push({ label:'RACE', start:at(r), dur:120*6e4, race:r }); return out; }
+
+async function loadSchedule() {
+  const now = Date.now(), yr = new Date().getFullYear();
+  let next = null;
+  for (const season of ['current', yr + 1]) {
+    const d = await getJSON(`${J}/${season}.json`);
+    next = d.MRData.RaceTable.Races.flatMap(sessionsOf).sort((a, b) => a.start - b.start).find(s => s.start + s.dur > now);
+    if (next) break;
+  }
+  if (!next) { state.next = null; return; }
+  const L = next.race.Circuit.Location;
+  state.next = { label: next.label, start: next.start, dur: next.dur, race: shortRace(next.race.raceName), country: L.country, lat: +L.lat, lon: +L.long };
+  loadWeather().catch(() => {});
+}
+async function loadWeather() {
+  const n = state.next; if (!n || n.start - Date.now() > 15 * 864e5) { state.weather = ''; return; }
+  const d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${n.lat}&longitude=${n.lon}&hourly=temperature_2m,precipitation_probability&timezone=UTC&forecast_days=16`);
+  const iso = new Date(n.start).toISOString().slice(0, 13) + ':00', i = d.hourly.time.indexOf(iso);
+  if (i < 0) return;
+  const t = Math.round(d.hourly.temperature_2m[i]), pp = d.hourly.precipitation_probability[i];
+  state.weather = `${t}C ${pp >= 30 ? 'RAIN ' + pp + '%' : 'DRY'}`;
+}
+async function loadResults() {
+  const r = (await getJSON(`${J}/current/last/results.json`)).MRData.RaceTable.Races[0]; if (!r) return;
+  state.last = { race: shortRace(r.raceName), rows: r.Results.slice(0, 5).map((x, i) => {
+    const grid = +x.grid || 20, pos = +x.position;
+    return { pos, code: x.Driver.code, flag: x.Driver.nationality, color: team(x.Constructor.constructorId).color, delta: grid - pos,
+             gap: i === 0 ? 'WINNER' : (x.Time ? x.Time.time : clean(x.status)) };
+  }) };
+}
+async function loadStandings() {
+  const d = (await getJSON(`${J}/current/driverStandings.json`)).MRData.StandingsTable.StandingsLists[0];
+  if (d) {
+    state.drivers = { season: d.season, round: d.round, rows: d.DriverStandings.map(x => {
+      const t = team(x.Constructors[x.Constructors.length - 1].constructorId);
+      return { pos: +x.position, code: x.Driver.code, surname: clean(x.Driver.familyName), flag: x.Driver.nationality, color: t.color, team: t.short, pts: +x.points };
+    }) };
+    state.roster = state.drivers.rows.map(r => ({ code: r.code, surname: r.surname, flag: r.flag, color: r.color }));
+  }
+  const c = (await getJSON(`${J}/current/constructorStandings.json`)).MRData.StandingsTable.StandingsLists[0];
+  if (c) state.teams = { season: c.season, rows: c.ConstructorStandings.map(x => ({ pos: +x.position, name: clean(x.Constructor.name), color: team(x.Constructor.constructorId).color, pts: +x.points })) };
+}
+function fallbackData() {
+  if (!state.next) state.next = { label:'FP1', start: Date.now() + ((3*24+3)*60+38)*6e4 + 52e3, dur: 36e5, race:'SAO PAULO GP', country:'Brazil', demo:true };
+  if (!state.weather && state.next.demo) state.weather = '25C DRY';
+  if (!state.last) state.last = { race:'MEXICO CITY GP', rows:[
+    { pos:1, code:'VER', flag:'Dutch', color:team('red_bull').color, delta:4, gap:'WINNER' },
+    { pos:2, code:'HAM', flag:'British', color:team('ferrari').color, delta:-1, gap:'+1.799' },
+    { pos:3, code:'ANT', flag:'Italian', color:team('mercedes').color, delta:1, gap:'+1.006' },
+    { pos:4, code:'LEC', flag:'Monegasque', color:team('ferrari').color, delta:-1, gap:'+10.707' },
+    { pos:5, code:'NOR', flag:'British', color:team('mclaren').color, delta:1, gap:'+11.778' }] };
+}
+async function loadAll() {
+  try { await loadSchedule(); await loadResults(); await loadStandings(); state.src.schedule = 'ok'; }
+  catch (e) { console.warn(e); state.src.schedule = 'err'; }
+  fallbackData(); renderStatus();
+}
+
+/* ============ alerts / takeovers ============ */
+const queue = [], pending = []; let cur = null;
+function pushEvent(e, delayed = false) {
+  if (!settings.alerts) return;
+  if (e.type === 'overtake' && queue.filter(q => q.type === 'overtake').length >= 2) return;
+  if (delayed && settings.delay) pending.push({ e, at: Date.now() + settings.delay * 1000 }); else queue.push(e);
+}
+function releasePending(now) { for (let i = pending.length - 1; i >= 0; i--) if (pending[i].at <= now) { queue.push(pending[i].e); pending.splice(i, 1); } }
+function detectOvertake(prev, next, byId) {
+  for (let i = 0; i < Math.min(10, next.length); i++) {
+    const d = next[i], was = prev.indexOf(d);
+    if (was > i && was - i <= 2) {
+      const passed = prev[i];
+      if (passed != null && next.indexOf(passed) > i) return { type:'overtake', d: byId(d), pos: i + 1, passed: byId(passed) };
+    }
+  }
+  return null;
+}
+
+/* ============ live board (OpenF1 + demo share one shape) ============ */
+let board = null;           // {title, session, lap, total, status, rows:[{pos,code,surname,color,flag,delta,gap,iv}]}
+const liveBuf = [];
+const live = { key:null, drivers:{}, pos:{}, int:{}, grid:{}, order:[], lap:0, status:'GREEN', rc:new Set(), t:{}, active:false, timer:null, battle:{} };
+
+async function checkLive() {
+  if (demo.on) return;
+  try {
+    const s = (await getJSON(`${OF}/sessions?session_key=latest`))[0];
+    const now = Date.now(), st = Date.parse(s.date_start), en = Date.parse(s.date_end);
+    const on = now >= st - 5 * 6e4 && now <= en + 10 * 6e4;
+    if (on && !live.active) { live.active = true; state.src.live = 'polling'; pollLive(); live.timer = setInterval(pollLive, 4000); }
+    if (!on && live.active) stopLive();
+    if (!on) state.src.live = 'idle';
+  } catch (e) { state.src.live = e.status === 401 || e.status === 403 ? 'locked' : 'err'; }
+  renderStatus();
+}
+function stopLive() { live.active = false; clearInterval(live.timer); board = null; liveBuf.length = 0; }
+async function pollLive() {
+  try {
+    const s = (await getJSON(`${OF}/sessions?session_key=latest`))[0], key = s.session_key;
+    if (live.key !== key) {
+      Object.assign(live, { key, pos:{}, int:{}, grid:{}, order:[], lap:0, status:'GREEN', rc:new Set(), t:{}, drivers:{}, battle:{}, first:true });
+      live.session = clean(s.session_name).replace('PRACTICE ', 'FP').replace('QUALIFYING', 'QUALI').replace('SPRINT QUALI', 'SPRINT Q');
+      live.title = clean(s.location) + ' GP';
+      for (const d of await getJSON(`${OF}/drivers?session_key=${key}`))
+        live.drivers[d.driver_number] = { code: d.name_acronym, surname: clean(d.last_name), color: hex(d.team_colour), flag: d.country_code };
+    }
+    const q = (ep, field) => getJSON(`${OF}/${ep}?session_key=${key}${live.t[ep] ? `&${field}>${encodeURIComponent(live.t[ep])}` : ''}`);
+    const P = await q('position', 'date');
+    for (const p of P) { if (!(p.driver_number in live.grid)) live.grid[p.driver_number] = p.position; live.pos[p.driver_number] = p.position; }
+    if (P.length) live.t.position = P[P.length - 1].date;
+    const I = await q('intervals', 'date');
+    for (const x of I) live.int[x.driver_number] = { gap: x.gap_to_leader, iv: x.interval };
+    if (I.length) live.t.intervals = I[I.length - 1].date;
+    const Lp = await getJSON(`${OF}/laps?session_key=${key}&lap_number>=${Math.max(1, live.lap)}`);
+    for (const l of Lp) live.lap = Math.max(live.lap, l.lap_number || 0);
+    const byId = n => live.drivers[n] || { code: String(n), surname: String(n), color: C.grey };
+    const order = Object.keys(live.pos).map(Number).sort((a, b) => live.pos[a] - live.pos[b]);
+    // race control → flags
+    for (const m of await getJSON(`${OF}/race_control?session_key=${key}`)) {
+      const id = m.date + m.message; if (live.rc.has(id)) continue; live.rc.add(id);
+      const msg = clean(m.message), flag = clean(m.flag);
+      let ev = null;
+      if (msg.includes('VIRTUAL SAFETY CAR DEPLOYED')) { live.status = 'VSC'; ev = { type:'vsc', lap: live.lap }; }
+      else if (msg.includes('SAFETY CAR DEPLOYED')) { live.status = 'SC'; ev = { type:'sc', lap: live.lap }; }
+      else if (flag === 'RED') { live.status = 'RED'; ev = { type:'red' }; }
+      else if (flag === 'CHEQUERED') { ev = { type:'finish', d: byId(order[0]), race: live.title }; }
+      else if ((flag === 'GREEN' && live.status === 'RED') || (msg.includes('TRACK CLEAR') && live.status !== 'GREEN')) { live.status = 'GREEN'; ev = { type:'green' }; }
+      else if (msg.includes('SAFETY CAR IN THIS LAP') || msg.includes('VSC ENDING') || msg.includes('VIRTUAL SAFETY CAR ENDING')) live.status = 'GREEN';
+      if (ev && !live.first) pushEvent(ev, true);
+      if (ev && ev.type === 'finish' && !live.first) pushEvent({ type:'final', race: live.title, rows: buildRows(order.slice(0, 5)) }, true);
+    }
+    if (!live.first && live.session === 'RACE' && live.order.length) {
+      const ot = detectOvertake(live.order, order, byId); if (ot) pushEvent(ot, true);
+      battleCheck(order, n => live.int[n] && live.int[n].iv, byId, true);
+    }
+    live.order = order; live.first = false;
+    function buildRows(ids) { return ids.map(n => { const d = byId(n), iv = live.int[n] || {};
+      return { pos: live.pos[n], ...d, delta: live.session === 'RACE' ? (live.grid[n] || live.pos[n]) - live.pos[n] : null, gap: live.pos[n] === 1 ? 'LEADER' : fmtGap(iv.iv), iv: iv.iv }; }); }
+    liveBuf.push({ t: Date.now(), board: { title: live.title, session: live.session, lap: live.lap, status: live.status, rows: buildRows(order.slice(0, 10)) } });
+    while (liveBuf.length > 60) liveBuf.shift();
+    state.src.live = 'live';
+  } catch (e) { state.src.live = e.status === 401 || e.status === 403 ? 'locked' : 'err'; if (state.src.live === 'locked') stopLive(); }
+  renderStatus();
+}
+const fmtGap = g => g == null ? '' : typeof g === 'number' ? '+' + g.toFixed(3) : clean(g);
+function battleCheck(order, ivOf, byId, delayed) {
+  const now = Date.now();
+  for (let i = 1; i < Math.min(10, order.length); i++) {
+    const n = order[i], iv = ivOf(n), k = order[i-1] + '-' + n;
+    if (typeof iv === 'number' && iv < 1) {
+      const b = live.battle[k] || (live.battle[k] = { since: now, shown: 0 });
+      if (now - b.since > 70e3 && now - b.shown > 5 * 6e4) { b.shown = now; pushEvent({ type:'battle', a: byId(order[i-1]), b: byId(n), gap: iv }, delayed); return; }
+    } else delete live.battle[k];
+  }
+}
+
+/* ============ demo race ============ */
+const FALLBACK_ROSTER = [
+  ['VER','VERSTAPPEN','Dutch','red_bull'],['NOR','NORRIS','British','mclaren'],['PIA','PIASTRI','Australian','mclaren'],
+  ['LEC','LECLERC','Monegasque','ferrari'],['HAM','HAMILTON','British','ferrari'],['RUS','RUSSELL','British','mercedes'],
+  ['ANT','ANTONELLI','Italian','mercedes'],['ALO','ALONSO','Spanish','aston_martin'],['STR','STROLL','Canadian','aston_martin'],
+  ['GAS','GASLY','French','alpine'],['COL','COLAPINTO','Argentine','alpine'],['ALB','ALBON','Thai','williams'],
+  ['SAI','SAINZ','Spanish','williams'],['OCO','OCON','French','haas'],['BEA','BEARMAN','British','haas'],
+  ['HAD','HADJAR','French','red_bull'],['LAW','LAWSON','New Zealander','rb'],['LIN','LINDBLAD','British','rb'],
+  ['HUL','HULKENBERG','German','audi'],['BOR','BORTOLETO','Brazilian','audi'],['PER','PEREZ','Mexican','cadillac'],['BOT','BOTTAS','Finnish','cadillac']
+].map(([code, surname, flag, t]) => ({ code, surname, flag, color: team(t).color }));
+const demo = { on:false };
+const SCRIPT = { 9:'sc', 12:'green', 21:'vsc', 23:'vscend', 30:'red', 31:'green' };
+function startDemo() {
+  stopLive();
+  const roster = (state.roster && state.roster.length >= 10 ? state.roster : FALLBACK_ROSTER).slice(0, 20);
+  const grid = roster.map((d, i) => ({ d, i, r: Math.random() })).sort((a, b) => (a.i + a.r * 6) - (b.i + b.r * 6));
+  Object.assign(demo, { on:true, lap:0, total:40, status:'GREEN', title: state.next ? state.next.race : 'DEMO GP',
+    cars: grid.map((g, i) => ({ d: g.d, grid: i + 1, t: i * 0.35, pace: g.i * 0.035 + Math.random() * 0.25 })) });
+  demo.order = demo.cars.map(c => c.d.code);
+  live.battle = {};
+  demo.timer = setInterval(demoLap, 2600);
+  demoBoard(); document.getElementById('demo').textContent = 'Stop demo-løb'; renderStatus();
+}
+function stopDemo() { demo.on = false; clearInterval(demo.timer); board = null; document.getElementById('demo').textContent = 'Start demo-løb'; renderStatus(); }
+function demoLap() {
+  demo.lap++;
+  const ev = SCRIPT[demo.lap];
+  if (ev === 'sc') { demo.status = 'SC'; pushEvent({ type:'sc', lap: demo.lap }); }
+  if (ev === 'vsc') { demo.status = 'VSC'; pushEvent({ type:'vsc', lap: demo.lap }); }
+  if (ev === 'vscend') demo.status = 'GREEN';
+  if (ev === 'red') { demo.status = 'RED'; pushEvent({ type:'red' }); }
+  if (ev === 'green') { const wasRed = demo.status === 'RED'; demo.status = 'GREEN'; if (wasRed) pushEvent({ type:'green' }); }
+  const cars = demo.cars;
+  if (demo.status === 'SC' || demo.status === 'RED') {
+    const lead = cars[0].t; cars.forEach((c, i) => c.t = lead + i * 0.6 + Math.random() * 0.15);
+  } else {
+    const slow = demo.status === 'VSC' ? 25 : 0;
+    cars.forEach(c => c.t += 80 + slow + c.pace + (Math.random() - .5) * 1.1 + (Math.random() < .06 ? Math.random() * 1.8 : 0));
+  }
+  cars.sort((a, b) => a.t - b.t);
+  const order = cars.map(c => c.d.code), byId = code => cars.find(c => c.d.code === code).d;
+  if (demo.status === 'GREEN') {
+    const ot = detectOvertake(demo.order, order, byId); if (ot) pushEvent(ot);
+    for (let i = 1; i < 10; i++) {
+      const iv = cars[i].t - cars[i-1].t, k = order[i-1] + '-' + order[i];
+      if (iv < 1) { const b = live.battle[k] || (live.battle[k] = { laps:0, shown:false }); if (++b.laps >= 2 && !b.shown) { b.shown = true; pushEvent({ type:'battle', a: cars[i-1].d, b: cars[i].d, gap: iv }); break; } }
+      else delete live.battle[k];
+    }
+  }
+  demo.order = order;
+  demoBoard();
+  if (demo.lap >= demo.total) {
+    clearInterval(demo.timer);
+    pushEvent({ type:'finish', d: cars[0].d, race: demo.title });
+    pushEvent({ type:'final', race: demo.title, rows: board.rows.slice(0, 5) });
+    setTimeout(stopDemo, 16000);
+  }
+}
+function demoBoard() {
+  const cars = demo.cars;
+  board = { title: demo.title, session:'RACE', lap: demo.lap, total: demo.total, status: demo.status,
+    rows: cars.slice(0, 10).map((c, i) => ({ pos: i + 1, ...c.d, delta: c.grid - (i + 1),
+      gap: i === 0 ? 'LEADER' : '+' + (c.t - cars[i-1].t).toFixed(3), iv: i ? c.t - cars[i-1].t : null })) };
+}
+
+/* ============ screens ============ */
+function header(l, r, lc = C.red, col = C.blue) {
+  if (r) { text(l, 32, 1, col, 8, 'center'); text(r, 96, 1, col, 8, 'center'); } else text(l, 64, 1, col, 8, 'center');
+  line(7, lc);
+}
+function colhdr(cols) { cols.forEach(([t, x, a]) => text(t, x, 15, C.dim, 8, a || 'left')); }
+function row(i, y, o) {
+  if (i % 2 === 0) rect(0, y - 1, W, 7, C.band);
+  text(String(o.pos).padStart(2, '0'), 1, y, C.white);
+  rect(13, y, 2, 5, o.color || C.grey);
+  if (o.flag !== undefined) drawFlag(o.flag, 16, y);
+  text(o.code, o.flag !== undefined ? 25 : 17, y, C.white);
+  if (o.delta != null) text(o.delta > 0 ? '+' + o.delta : String(o.delta), 45, y, o.delta > 0 ? C.green : o.delta < 0 ? C.red : C.grey);
+  if (o.mid) text(o.mid, 64, y, o.midCol || C.white);
+  if (o.right) text(o.right, 127, y, o.rightCol || C.white, 8, 'right');
+}
+const ROWY = [22, 29, 36, 43, 50];
+function footer(str, col = C.blue, lc = C.blue) { line(57, lc, 2); marquee(str, 1, 59, col); }
+const pad = n => String(n).padStart(2, '0');
+const when = t => { const d = new Date(t); return `${d.toLocaleDateString('en', { weekday:'short' })} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+function scrCountdown(now) {
+  const n = state.next;
+  if (!n) { header('SEASON', 'OVER'); text('SEE YOU NEXT YEAR', 64, 28, C.white, 8, 'center'); return; }
+  header('NEXT', n.label);
+  drawFlag(n.country, 1, 11); marquee(n.race, 11, 11, C.sky);
+  const ms = Math.max(0, n.start - now);
+  if (ms === 0) { text('LIVE NOW', 64, 26, C.green, fit('LIVE NOW', 124), 'center'); }
+  else {
+    const v = [Math.min(99, Math.floor(ms / 864e5)), Math.floor(ms / 36e5) % 24, Math.floor(ms / 6e4) % 60, Math.floor(ms / 1e3) % 60];
+    const lab = ['DAYS', 'HRS', 'MIN', 'SEC'];
+    v.forEach((x, i) => { text(pad(x), 16 + i * 32, 22, C.white, 16, 'center'); text(lab[i], 16 + i * 32, 38, C.dim, 8, 'center'); });
+  }
+  line(51, C.blue, 2);
+  text(`${when(n.start)}  ${state.weather}`, 1, 55, C.sky);
+}
+function nextLine() { const n = state.next; return n ? `NEXT ${n.label} ${n.race.replace(' GP', '')} ${when(n.start)}` : 'SEASON COMPLETE'; }
+function scrResults() {
+  const r = state.last; if (!r) return scrCountdown(Date.now());
+  header('RESULT', '1-5');
+  text(r.race, 1, 9, C.sky); if (tw(r.race) < 98) text('RACE', 127, 9, C.sky, 8, 'right');
+  colhdr([['P', 1], ['DRV', 25], ['+/-', 45], ['GAP', 64]]);
+  r.rows.forEach((x, i) => row(i, ROWY[i], { ...x, mid: x.gap }));
+  footer(nextLine());
+}
+function scrDrivers() {
+  const d = state.drivers; if (!d) return scrResults();
+  header('DRIVERS', 'STANDINGS');
+  text(`${d.season} AFTER ROUND ${d.round}`, 1, 9, C.sky);
+  colhdr([['P', 1], ['DRV', 25], ['TEAM', 62], ['PTS', 127, 'right']]);
+  d.rows.slice(0, 5).forEach((x, i) => row(i, ROWY[i], { pos: x.pos, code: x.code, flag: x.flag, color: x.color, mid: x.team.slice(0, 8), midCol: C.grey, right: x.pts }));
+  const g = d.rows[1] ? d.rows[0].pts - d.rows[1].pts : 0;
+  footer(`${d.rows[0].code} LEADS BY ${g} PTS`);
+}
+function scrTeams() {
+  const t = state.teams; if (!t) return scrDrivers();
+  header('TEAMS', 'STANDINGS');
+  text(`${t.season} CONSTRUCTORS`, 1, 9, C.sky);
+  colhdr([['P', 1], ['TEAM', 17], ['PTS', 127, 'right']]);
+  t.rows.slice(0, 5).forEach((x, i) => row(i, ROWY[i], { pos: x.pos, code: x.name.replace(' F1 TEAM', '').slice(0, 14), color: x.color, right: x.pts }));
+  footer(nextLine());
+}
+function drawLive(now) {
+  const b = board;
+  header('LIVE', b.session === 'RACE' && b.lap ? `L${b.lap}${b.total ? '/' + b.total : ''}` : b.session);
+  text(b.title, 1, 9, C.sky); if (tw(b.title) < 98) text(b.status === 'GREEN' ? 'INT' : b.status, 127, 9, b.status === 'GREEN' ? C.sky : C.yellow, 8, 'right');
+  colhdr([['P', 1], ['DRV', 25], ['+/-', 45], ['INT', 64]]);
+  const page = b.rows.length > 5 ? Math.floor(now / 6000) % 2 : 0;
+  b.rows.slice(page * 5, page * 5 + 5).forEach((x, i) => row(i, ROWY[i], { ...x, mid: x.gap }));
+  let foot = 'GREEN FLAG', col = C.green;
+  if (b.status === 'SC') { foot = 'SAFETY CAR'; col = C.yellow; }
+  else if (b.status === 'VSC') { foot = 'VIRTUAL SAFETY CAR'; col = C.yellow; }
+  else if (b.status === 'RED') { foot = 'RED FLAG'; col = C.red; }
+  else {
+    let best = null; b.rows.forEach((x, i) => { if (i && typeof x.iv === 'number' && x.iv < 1 && (!best || x.iv < best.iv)) best = { a: b.rows[i-1].code, b: x.code, iv: x.iv }; });
+    if (best) { foot = `BATTLE ${best.a} ${best.b} ${best.iv.toFixed(3)}`; col = C.blue; }
+  }
+  footer(foot, col);
+}
+function bigName(d, y, col) {
+  const s = fit(d.surname, 118); rect(2, y, 2, s === 16 ? 11 : 5, d.color || C.grey); text(d.surname, 6, y, col, s);
+}
+function drawTakeover(e, now) {
+  const t = now - e.since, blink = t > 1400 || Math.floor(t / 230) % 2 === 0;
+  switch (e.type) {
+    case 'overtake':
+      header('OVERTAKE', null, C.blue);
+      bigName(e.d, 13, C.white);
+      text('->', 10, 31, C.green, 16); if (blink) text('P' + e.pos, 40, 31, C.green, 16);
+      line(51, C.blue, 2); text('PASSED ' + e.passed.surname, 1, 55, C.blue); break;
+    case 'battle':
+      header('BATTLE', null, C.blue);
+      bigName(e.a, 12, C.white); bigName(e.b, 30, C.white);
+      line(51, C.blue, 2); text('GAP ' + e.gap.toFixed(3), 1, 55, C.blue); break;
+    case 'sc': case 'vsc': {
+      const vsc = e.type === 'vsc', col = vsc ? C.yellow : C.green;
+      rect(0, 0, W, H, vsc ? C.vscbg : C.scbg);
+      header(vsc ? 'VIRTUAL SC' : 'SAFETY CAR', null, col, col);
+      const big = vsc ? 'VSC' : 'SAFETY CAR';
+      if (blink) text(big, 64, 19, C.white, fit(big, 124, [24, 16, 8]), 'center');
+      text(vsc ? 'SLOW DOWN' : 'NO OVERTAKING', 64, 38, C.sky, 8, 'center');
+      line(51, C.blue, 2); text('LAP ' + (e.lap || '-'), 1, 55, col); break; }
+    case 'red':
+      rect(0, 0, W, H, C.redbg);
+      header('RED FLAG', null, C.red, C.red);
+      if (blink) text('RED FLAG', 64, 20, C.white, fit('RED FLAG', 124), 'center');
+      text('SESSION STOPPED', 64, 38, C.white, 8, 'center'); break;
+    case 'green':
+      header('GREEN FLAG', null, C.green, C.green);
+      if (blink) text('GREEN FLAG', 64, 20, C.green, fit('GREEN FLAG', 124), 'center');
+      text('TRACK CLEAR', 64, 38, C.white, 8, 'center'); break;
+    case 'finish':
+      text('FINISH', 64, 1, C.white, 8, 'center');
+      for (let x = 0; x < W; x++) for (let y = 8; y < 12; y++) if (((x >> 1) + (y >> 1) + (t / 150 | 0)) % 2 === 0) px(x, y, C.white);
+      bigName(e.d, 17, C.blue);
+      if (blink) text('WINNER', 64, 34, C.white, 16, 'center');
+      line(51, C.blue, 2); text(e.race, 1, 55, C.blue); break;
+    case 'final':
+      header('FINISH', 'TOP 5');
+      text(e.race, 1, 9, C.sky);
+      colhdr([['P', 1], ['DRV', 25], ['+/-', 45], ['GAP', 64]]);
+      e.rows.forEach((x, i) => row(i, ROWY[i], { ...x, mid: i ? x.gap : 'WINNER' }));
+      footer(nextLine()); break;
+  }
+}
+function drawRotation(now) {
+  const list = Object.keys(SCREENS).filter(k => settings.screens[k]);
+  const k = list.length ? list[Math.floor(now / (settings.rotate * 1000)) % list.length] : 'countdown';
+  ({ countdown: scrCountdown, results: scrResults, drivers: scrDrivers, teams: scrTeams })[k](now);
+}
+function currentBoard(now) {
+  if (demo.on) return board;
+  if (!live.active || !liveBuf.length) return null;
+  let b = null; for (const x of liveBuf) if (x.t <= now - settings.delay * 1000) b = x.board;
+  return b;
+}
+function frame() {
+  const now = Date.now(); clear(); releasePending(now);
+  if (!cur || now > cur.until) { cur = queue.shift() || null; if (cur) { cur.since = now; cur.until = now + (cur.type === 'final' ? 9000 : 6500); } }
+  const b = currentBoard(now);
+  if (cur) drawTakeover(cur, now);
+  else if (b) { board = b; drawLive(now); }
+  else drawRotation(now);
+  present();
+}
+
+/* ============ UI ============ */
+const $ = s => document.querySelector(s);
+function renderStatus() {
+  const s = state.src, el = $('#status');
+  const sched = s.schedule === 'ok' && state.snapshot ? `<b class="ok">● Kalender + resultater: data fra ${new Date(state.snapshot).toLocaleDateString('da-DK')}</b>`
+    : s.schedule === 'ok' ? '<b class="ok">● Kalender + resultater: live data</b>' : s.schedule === 'err' ? '<b class="err">● Kalender offline: viser eksempeldata</b>' : '<b>● Henter kalender…</b>';
+  const L = { idle:'<b>● Live timing: ingen session lige nu</b>', polling:'<b class="warn">● Live timing: forbinder…</b>', live:'<b class="ok">● Live timing: modtager data</b>',
+              locked:'<b class="warn">● Live timing: OpenF1 kræver konto under sessioner</b>', err:'<b class="err">● Live timing: ikke tilgængelig</b>', '…':'<b>● Live timing: tjekker…</b>' }[s.live];
+  el.innerHTML = sched + L + (demo.on ? '<b class="ok">● Demo-løb kører</b>' : '');
+}
+function chipGroup(el, items, isOn, onClick) {
+  el.innerHTML = '';
+  for (const [v, label] of items) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = label;
+    b.setAttribute('aria-pressed', isOn(v)); b.onclick = () => { onClick(v); save(); chipGroup(el, items, isOn, onClick); };
+    el.appendChild(b);
+  }
+}
+function initUI() {
+  chipGroup($('#screens'), Object.entries(SCREENS), k => !!settings.screens[k], k => settings.screens[k] = !settings.screens[k]);
+  chipGroup($('#delays'), [0, 15, 30, 45, 60, 90, 120].map(v => [v, v + ' s']), v => settings.delay === v, v => settings.delay = v);
+  const rot = $('#rot'), bri = $('#bri'), al = $('#alerts');
+  rot.value = settings.rotate; $('#rotv').textContent = settings.rotate + ' s';
+  rot.oninput = () => { settings.rotate = +rot.value; $('#rotv').textContent = rot.value + ' s'; save(); };
+  bri.value = settings.brightness; $('#briv').textContent = settings.brightness + ' %';
+  bri.oninput = () => { settings.brightness = +bri.value; $('#briv').textContent = bri.value + ' %'; save(); };
+  al.checked = settings.alerts; al.onchange = () => { settings.alerts = al.checked; save(); };
+  $('#demo').onclick = () => demo.on ? stopDemo() : startDemo();
+  const R = () => { const r = state.roster || FALLBACK_ROSTER; return r[Math.floor(Math.random() * Math.min(10, r.length))]; };
+  const T = {
+    'Overhaling': () => ({ type:'overtake', d: R(), pos: 1 + Math.floor(Math.random() * 10), passed: R() }),
+    'Battle': () => ({ type:'battle', a: R(), b: R(), gap: Math.random() * 0.9 + 0.05 }),
+    'Safety car': () => ({ type:'sc', lap: 1 + Math.floor(Math.random() * 60) }),
+    'VSC': () => ({ type:'vsc', lap: 1 + Math.floor(Math.random() * 60) }),
+    'Rødt flag': () => ({ type:'red' }),
+    'Grønt flag': () => ({ type:'green' }),
+    'Målflag': () => ({ type:'finish', d: R(), race: state.next ? state.next.race : 'DEMO GP' })
+  };
+  const tests = $('#tests');
+  for (const [k, f] of Object.entries(T)) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = k;
+    b.onclick = () => { const was = settings.alerts; settings.alerts = true; queue.length = 0; cur = null; pushEvent(f()); settings.alerts = was; };
+    tests.appendChild(b);
+  }
+  let lock = null;
+  $('#fs').onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else { await $('#stage').requestFullscreen(); try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+    } catch {}
+  };
+  document.addEventListener('fullscreenchange', () => { setTimeout(resize, 50); if (!document.fullscreenElement && lock) { lock.release().catch(() => {}); lock = null; } });
+}
+
+/* ============ boot ============ */
+(async () => {
+  initUI(); resize(); renderStatus();
+  try { await Promise.race([Promise.all([document.fonts.load(`8px "${FONT}"`), document.fonts.load(`16px "${FONT}"`)]), new Promise(r => setTimeout(r, 3000))]); } catch {}
+  fallbackData();           // show something immediately
+  setInterval(frame, 110);
+  state.next = null; state.last = null;
+  await loadAll();
+  checkLive(); setInterval(checkLive, 60e3);
+  setInterval(loadAll, 30 * 6e4);
+})();
+</script>
+</body>
+</html>
