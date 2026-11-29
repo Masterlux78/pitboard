@@ -278,7 +278,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 const KEY = 'aktier.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
 function seed() {
-  // Beholdning aflæst fra skærmbilleder (SJF Bank + endavu). Antal for SPOT og ANT er ukendt.
+  // Beholdning aflæst fra skærmbilleder (SJF Bank + endavu). Antal for SPOT er ukendt; 5 stk. ANT.
   // retHint = afkast i % fra endavu; omregnes til købskurs ved første live-kurs.
   return {
     holdings: [
@@ -286,7 +286,7 @@ function seed() {
       { id: uid(), sym: 'NOVO-B.CO', label: 'NOVO B', name: 'Novo Nordisk A/S B', depot: 'SJF Bank', cur: 'DKK', qty: 10, avg: null, manual: null },
       { id: uid(), sym: 'VWS.CO', label: 'VWS', name: 'Vestas Wind Systems A/S', depot: 'SJF Bank', cur: 'DKK', qty: 7, avg: null, manual: null },
       { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: 28.66 },
-      { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: -4.20 },
+      { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: 5, avg: null, manual: null, retHint: -4.20 },
     ],
     quotes: {},
     fx: {}, fxTs: {}, proxy: 0, depot: 'Alle', metric: 'total', lastOk: 0,
@@ -299,6 +299,7 @@ if (!S || !Array.isArray(S.holdings)) S = seed();
 for (const [k, q] of Object.entries(S.quotes || {})) if (q.src !== 'yahoo') delete S.quotes[k];
 if (typeof S.fxTs !== 'object' || !S.fxTs) { S.fxTs = {}; S.fx = {}; }
 for (const h of S.holdings) if (!h.sym && h.manual == null && /^anthropic/i.test(h.name)) { h.sym = 'ANT'; h.cur = 'USD'; }
+for (const h of S.holdings) if (h.sym === 'ANT' && h.qty == null) h.qty = 5;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
 /* ============ formatting ============ */
