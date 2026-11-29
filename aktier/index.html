@@ -54,7 +54,9 @@ header.top h1{margin:0;font-size:28px;letter-spacing:-.02em}
 .kpi .v small{display:block;font-size:13px;font-weight:500}
 .status{margin-top:10px;font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
-.dot.ok{background:var(--up)} .dot.err{background:var(--down)} .dot.warn{background:var(--warn)}
+.dot.ok{background:var(--up)}
+.dot.live{box-shadow:0 0 0 0 rgba(var(--up-rgb),.6);animation:pulse 2s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(var(--up-rgb),0)}100%{box-shadow:0 0 0 0 rgba(var(--up-rgb),0)}} .dot.err{background:var(--down)} .dot.warn{background:var(--warn)}
 .up{color:var(--up)} .down{color:var(--down)} .flat{color:var(--muted)}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .chips::-webkit-scrollbar{display:none}
@@ -174,7 +176,7 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
   <button class="btn" id="addBtn">+ Tilføj aktie</button>
 
   <footer>
-    Kurser fra Yahoo Finance (via offentlig CORS-proxy) og valutakurser fra Frankfurter/ECB. Kan være forsinkede.<br>
+    Live-kurser og valutakurser fra Yahoo Finance (via offentlig CORS-proxy), opdateres hvert 30. sekund. Nordiske børser kan være op til 15 min. forsinkede hos Yahoo.<br>
     Dine data gemmes kun i denne browser. Brug “Eksportér” i menuen for at tage en backup.
   </footer>
 </div>
@@ -275,28 +277,28 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
 /* ============ storage & seed ============ */
 const KEY = 'aktier.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
-const SEED_TS = Date.parse('2026-11-29T09:17:00+01:00');
 function seed() {
   // Beholdning aflæst fra skærmbilleder (SJF Bank + endavu). Antal for SPOT og ANT er ukendt.
+  // retHint = afkast i % fra endavu; omregnes til købskurs ved første live-kurs.
   return {
     holdings: [
       { id: uid(), sym: 'SPKSJF.CO', label: 'SJF', name: 'SJF Bank A/S', depot: 'SJF Bank', cur: 'DKK', qty: 300, avg: null, manual: null },
       { id: uid(), sym: 'NOVO-B.CO', label: 'NOVO B', name: 'Novo Nordisk A/S B', depot: 'SJF Bank', cur: 'DKK', qty: 10, avg: null, manual: null },
       { id: uid(), sym: 'VWS.CO', label: 'VWS', name: 'Vestas Wind Systems A/S', depot: 'SJF Bank', cur: 'DKK', qty: 7, avg: null, manual: null },
       { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: 28.66 },
-      { id: uid(), sym: '', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: -4.20 },
+      { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: -4.20 },
     ],
-    quotes: {
-      'SPKSJF.CO': { price: 522.00, prev: 523.00, cur: 'DKK', ts: SEED_TS, src: 'seed' },
-      'NOVO-B.CO': { price: 280.60, prev: 277.25, cur: 'DKK', ts: SEED_TS, src: 'seed' },
-      'VWS.CO':    { price: 170.45, prev: 168.00, cur: 'DKK', ts: SEED_TS, src: 'seed' },
-    },
-    fx: {}, fxTs: 0, proxy: 0, depot: 'Alle', metric: 'total', lastOk: 0,
+    quotes: {},
+    fx: {}, fxTs: {}, proxy: 0, depot: 'Alle', metric: 'total', lastOk: 0,
   };
 }
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
 if (!S || !Array.isArray(S.holdings)) S = seed();
+// migrate older saves: drop non-live seed prices, give Anthropic its Nasdaq symbol
+for (const [k, q] of Object.entries(S.quotes || {})) if (q.src !== 'yahoo') delete S.quotes[k];
+if (typeof S.fxTs !== 'object' || !S.fxTs) { S.fxTs = {}; S.fx = {}; }
+for (const h of S.holdings) if (!h.sym && h.manual == null && /^anthropic/i.test(h.name)) { h.sym = 'ANT'; h.cur = 'USD'; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
 /* ============ formatting ============ */
@@ -358,25 +360,26 @@ async function fetchQuote(sym) {
   const prev = (m.chartPreviousClose ?? m.previousClose) / div;
   S.quotes[sym] = { price, prev, cur, ts: (m.regularMarketTime || Date.now() / 1000) * 1000, src: 'yahoo',
     name: m.longName || m.shortName, exch: m.fullExchangeName || m.exchangeName, hi: m.regularMarketDayHigh / div, lo: m.regularMarketDayLow / div,
-    hi52: m.fiftyTwoWeekHigh / div, lo52: m.fiftyTwoWeekLow / div };
+    hi52: m.fiftyTwoWeekHigh / div, lo52: m.fiftyTwoWeekLow / div, fetched: Date.now(), fail: false,
+    open: (() => { const p = m.currentTradingPeriod?.regular; const now = Date.now() / 1000; return p ? now >= p.start && now < p.end : null; })() };
 }
 
 /* ============ FX ============ */
-const FX_FALLBACK = { DKK: 1, EUR: 7.46, USD: 6.45, SEK: 0.68, NOK: 0.64, GBP: 8.5, CHF: 8.0, JPY: 0.043, CAD: 4.65, AUD: 4.2, PLN: 1.75, HKD: 0.83, ISK: 0.047, ZAR: 0.36, ILS: 1.75 };
-const CURS = Object.keys(FX_FALLBACK);
-const fxRate = c => !c || c === 'DKK' ? 1 : (S.fx[c] ?? FX_FALLBACK[c] ?? null);
+const CURS = ['DKK', 'USD', 'EUR', 'SEK', 'NOK', 'GBP', 'CHF', 'JPY', 'CAD', 'AUD', 'PLN', 'HKD', 'ISK', 'ZAR', 'ILS'];
+const fxRate = c => !c || c === 'DKK' ? 1 : (S.fx[c] ?? null);
 async function fetchFx() {
   const need = [...new Set(S.holdings.map(h => h.cur).concat(Object.values(S.quotes).map(q => q.cur)))].filter(c => c && c !== 'DKK');
   if (!need.length) return;
-  if (Date.now() - S.fxTs < 3 * 3600e3 && need.every(c => S.fx[c])) return;
-  const urls = [`https://api.frankfurter.dev/v1/latest?base=DKK&symbols=${need.join(',')}`, `https://api.frankfurter.app/latest?from=DKK&to=${need.join(',')}`];
-  for (const u of urls) {
-    try { const j = await getJSON(u); for (const [c, r] of Object.entries(j.rates || {})) if (r) S.fx[c] = 1 / r; S.fxTs = Date.now(); break; } catch (e) {}
-  }
-  // anything Frankfurter didn't cover: Yahoo FX pair
-  await Promise.all(need.filter(c => !S.fx[c]).map(async c => {
-    try { const { meta } = await fetchChart(`${c}DKK=X`, '1d', '1h'); if (meta.regularMarketPrice) S.fx[c] = meta.regularMarketPrice; } catch (e) {}
+  // live FX from Yahoo (e.g. USDDKK=X); ECB reference rate via Frankfurter only if Yahoo fails
+  const t = Date.now(), got = new Set();
+  await Promise.all(need.map(async c => {
+    try { const { meta } = await fetchChart(`${c}DKK=X`, '1d', '5m'); if (meta.regularMarketPrice) { S.fx[c] = meta.regularMarketPrice; S.fxTs[c] = t; got.add(c); } } catch (e) {}
   }));
+  const miss = need.filter(c => !got.has(c));
+  if (!miss.length) return;
+  for (const u of [`https://api.frankfurter.dev/v1/latest?base=DKK&symbols=${miss.join(',')}`, `https://api.frankfurter.app/latest?from=DKK&to=${miss.join(',')}`]) {
+    try { const j = await getJSON(u); for (const [c, r] of Object.entries(j.rates || {})) if (r) { S.fx[c] = 1 / r; S.fxTs[c] = t; } break; } catch (e) {}
+  }
 }
 
 /* ============ model ============ */
@@ -432,7 +435,8 @@ function render() {
     if (!gr.length) continue;
     if (g != null) html += `<div class="group"><span>${esc(g)}</span><span>${esc(dkk(gr.reduce((a, r) => a + (r.value || 0), 0), 0))}</span></div>`;
     for (const r of gr) {
-      const tag = r.h.qty == null ? '<span class="tag">Angiv antal</span>' : r.price == null ? '<span class="tag">Ingen kurs</span>' : '';
+      const tag = r.h.qty == null ? '<span class="tag">Angiv antal</span>' : r.price == null ? '<span class="tag">Ingen kurs</span>'
+        : r.q?.fail ? '<span class="tag">Ikke opdateret</span>' : r.cur !== 'DKK' && r.fx == null ? '<span class="tag">Mangler valuta</span>' : '';
       const sub = r.value != null ? dkk(r.value) : r.h.qty != null ? `${num(r.h.qty, r.h.qty % 1 ? 2 : 0)} stk.` : (r.h.label || r.h.sym || '');
       const ch = r.dayPct != null
         ? `<span class="${cls(r.dayPct)}">${sign(r.dayPct)}%</span>${r.day != null ? ` / ${esc(sign(r.day))} DKK` : ''}`
@@ -455,11 +459,17 @@ function renderStatus() {
   const el = $('#status');
   const qs = S.holdings.filter(h => h.sym && h.manual == null).map(h => S.quotes[h.sym]).filter(Boolean);
   const newest = qs.reduce((a, q) => Math.max(a, q.ts || 0), 0);
-  let dot = 'ok', txt;
-  if (busy) { dot = ''; txt = 'Henter kurser …'; }
-  else if (lastError && Date.now() - S.lastOk > 5 * 60e3) { dot = 'err'; txt = `Kunne ikke hente kurser (${lastError}). Viser seneste kendte${newest ? ' fra ' + dateTime(newest) : ''}.`; }
-  else if (newest) { txt = `Kurser fra ${dateTime(newest)}` + (S.lastOk ? ` · tjekket ${time(S.lastOk)}` : ''); if (qs.some(q => q.src === 'seed')) dot = 'warn'; }
-  else { dot = 'warn'; txt = 'Ingen kurser endnu'; }
+  const anyOpen = qs.some(q => q.open);
+  let dot = 'ok live', txt;
+  if (busy && !S.lastOk) { dot = ''; txt = 'Henter live-kurser …'; }
+  else if (lastError) { dot = 'err'; txt = `Ingen forbindelse til kursdata (${lastError}).` + (newest ? ` Viser sidst hentede kurser fra ${dateTime(newest)} – ikke live.` : ''); }
+  else if (!newest) { dot = 'warn'; txt = 'Ingen kurser endnu'; }
+  else {
+    const sec = new Date(S.lastOk).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    txt = anyOpen ? `Live · opdateret ${sec}` : `Børserne er lukket · seneste handel ${dateTime(newest)} · tjekket ${sec}`;
+    if (!anyOpen) dot = 'ok';
+    if (qs.some(q => q.fail)) { dot = 'warn'; txt += ' · nogle kurser kunne ikke opdateres'; }
+  }
   el.innerHTML = `<span class="dot ${dot}"></span><span>${esc(txt)}</span>`;
 }
 
@@ -510,6 +520,11 @@ async function refresh(manual) {
   const syms = [...new Set(S.holdings.filter(h => h.sym && h.manual == null).map(h => h.sym))];
   const res = await Promise.allSettled(syms.map(fetchQuote));
   const fails = res.map((r, i) => r.status === 'rejected' ? syms[i] : null).filter(Boolean);
+  fails.forEach(sym => { if (S.quotes[sym]) S.quotes[sym].fail = true; });
+  for (const h of S.holdings) {
+    const q = S.quotes[h.sym];
+    if (h.retHint != null && !h.avg && q && !q.fail) { h.avg = +(q.price / (1 + h.retHint / 100)).toFixed(4); delete h.retHint; }
+  }
   await fetchFx().catch(() => {});
   busy = false; $('#refresh').classList.remove('spin');
   if (syms.length && fails.length === syms.length) lastError = navigator.onLine === false ? 'offline' : 'netværk';
@@ -517,10 +532,10 @@ async function refresh(manual) {
   if (manual && fails.length && fails.length < syms.length) toast('Ingen kurs for: ' + fails.join(', '));
   else if (manual && lastError) toast('Kunne ikke hente kurser – prøv igen om lidt');
   render();
-  if (openId) renderDetail();
+  if (openId) { renderDetail(); if (range === '1d') loadChart(); }
 }
-setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 60e3);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - S.lastOk > 30e3) refresh(); });
+setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 30e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 window.addEventListener('online', () => refresh());
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 120); });
 
@@ -574,7 +589,7 @@ async function loadChart() {
   const msg = t => { box.querySelector('svg')?.remove(); box.querySelector('.msg')?.remove(); if (t) box.insertAdjacentHTML('beforeend', `<div class="msg">${esc(t)}</div>`); };
   if (!h?.sym || h.manual != null) return msg('Ingen kursgraf for manuel kurs');
   const key = h.sym + '|' + range, want = openId + range;
-  if (!hist[key] || Date.now() - hist[key].t > 5 * 60e3) {
+  if (!hist[key] || Date.now() - hist[key].t > (range === '1d' ? 30e3 : 5 * 60e3)) {
     msg('Henter graf …');
     try { const c = await fetchChart(h.sym, range, RANGES[range]); hist[key] = { t: Date.now(), c }; }
     catch (e) { if (openId + range === want) msg('Kunne ikke hente grafen'); return; }
@@ -693,7 +708,7 @@ $('#editForm').addEventListener('submit', async e => {
 /* ============ settings ============ */
 $('#openSettings').onclick = () => {
   const pn = ['corsproxy.io', 'allorigins.win', 'codetabs.com', 'direkte'][S.proxy || 0];
-  const fxs = Object.entries(S.fx).map(([c, r]) => `${c} ${num(r, 4)}`).join(', ') || 'standardkurser';
+  const fxs = Object.entries(S.fx).map(([c, r]) => `${c} ${num(r, 4)}${S.fxTs[c] ? ' (' + time(S.fxTs[c]) + ')' : ''}`).join(', ') || 'ingen endnu';
   $('#sInfo').innerHTML = [['Aktier', S.holdings.length], ['Depoter', depots().length], ['Kursproxy', pn], ['Valuta (DKK)', fxs]]
     .map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
   $('#settings').showModal();

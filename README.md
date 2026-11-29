@@ -16,7 +16,7 @@ Det er et uofficielt fanprojekt og ikke tilknyttet Formula 1.
 
 `aktier/` er en lille app til at følge dine aktier på tværs af depoter (fx SJF Bank og endavu). Den viser samlet værdi i DKK, dagens udvikling, afkast, en fordeling som treemap og en kursgraf for hver aktie.
 
-- Kurser: Yahoo Finance via en offentlig CORS-proxy. Valuta: Frankfurter (ECB).
+- Alle kurser og valutakurser hentes live fra Yahoo Finance via en offentlig CORS-proxy og opdateres hvert 30. sekund. Der vises ingen faste eller gamle tal uden tydelig markering.
 - Aktier uden børsnotering kan få en manuel kurs.
 - Data gemmes kun i browseren. Brug Eksportér/Importér i menuen til backup og til at flytte mellem enheder.
 - På iPhone: Del → “Føj til hjemmeskærm”.
