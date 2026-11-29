@@ -243,6 +243,9 @@ details summary{cursor:pointer;color:var(--muted);font-size:14px}
         <input id="eAvg" inputmode="decimal" placeholder="valgfri">
       </label>
     </div>
+    <label class="f">Købt for i alt (DKK) – så regnes afkastet som i din bank
+      <input id="eCost" inputmode="decimal" placeholder="valgfri, fx 3.259,50">
+    </label>
     <label class="f">… eller dit afkast i % (udregner købskursen)
       <input id="eRet" inputmode="decimal" placeholder="fx 28,66 eller -4,2">
     </label>
@@ -279,14 +282,15 @@ const KEY = 'aktier.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
 function seed() {
   // Beholdning aflæst fra skærmbilleder (SJF Bank + endavu). Antal for SPOT er ukendt; 5 stk. ANT.
-  // retHint = afkast i % fra endavu; omregnes til købskurs ved første live-kurs.
+  // endavu: købt for i alt i DKK fra transaktionslisten. Spotify-antal (brøkdel) udledes af
+  // værdien 444,83 DKK (345,74 DKK + 28,66 %) ved første live-kurs.
   return {
     holdings: [
       { id: uid(), sym: 'SPKSJF.CO', label: 'SJF', name: 'SJF Bank A/S', depot: 'SJF Bank', cur: 'DKK', qty: 300, avg: null, manual: null },
       { id: uid(), sym: 'NOVO-B.CO', label: 'NOVO B', name: 'Novo Nordisk A/S B', depot: 'SJF Bank', cur: 'DKK', qty: 10, avg: null, manual: null },
       { id: uid(), sym: 'VWS.CO', label: 'VWS', name: 'Vestas Wind Systems A/S', depot: 'SJF Bank', cur: 'DKK', qty: 7, avg: null, manual: null },
-      { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, retHint: 28.66 },
-      { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: 5, avg: null, manual: null, retHint: -4.20 },
+      { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, costDkk: 345.74, qtyFromDkk: 444.83 },
+      { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: 5, avg: null, manual: null, costDkk: 3259.50 },
     ],
     quotes: {},
     fx: {}, fxTs: {}, proxy: 0, depot: 'Alle', metric: 'total', lastOk: 0,
@@ -300,6 +304,14 @@ for (const [k, q] of Object.entries(S.quotes || {})) if (q.src !== 'yahoo') dele
 if (typeof S.fxTs !== 'object' || !S.fxTs) { S.fxTs = {}; S.fx = {}; }
 for (const h of S.holdings) if (!h.sym && h.manual == null && /^anthropic/i.test(h.name)) { h.sym = 'ANT'; h.cur = 'USD'; }
 for (const h of S.holdings) if (h.sym === 'ANT' && h.qty == null) h.qty = 5;
+if (!S.mig2) {
+  for (const h of S.holdings) {
+    if (h.depot !== 'endavu') continue;
+    if (h.sym === 'ANT' && h.costDkk == null) { h.costDkk = 3259.50; h.avg = null; delete h.retHint; }
+    if (h.sym === 'SPOT' && h.costDkk == null) { h.costDkk = 345.74; h.avg = null; delete h.retHint; if (h.qty == null) h.qtyFromDkk = 444.83; }
+  }
+  S.mig2 = true;
+}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
 /* ============ formatting ============ */
@@ -395,9 +407,10 @@ function calc(h) {
   const value = qty != null && price != null && fx != null ? qty * price * fx : null;
   const dayPct = price != null && prev ? (price / prev - 1) * 100 : null;
   const day = qty != null && price != null && prev != null && fx != null ? qty * (price - prev) * fx : null;
-  const retPct = h.avg ? (price != null ? (price / h.avg - 1) * 100 : null) : (h.retHint ?? null);
-  const ret = h.avg && qty != null && price != null && fx != null ? qty * (price - h.avg) * fx : null;
-  const cost = h.avg && qty != null && fx != null ? qty * h.avg * fx : null;
+  let retPct = h.avg ? (price != null ? (price / h.avg - 1) * 100 : null) : (h.retHint ?? null);
+  let ret = h.avg && qty != null && price != null && fx != null ? qty * (price - h.avg) * fx : null;
+  let cost = h.avg && qty != null && fx != null ? qty * h.avg * fx : null;
+  if (h.costDkk != null) { cost = h.costDkk; ret = value != null ? value - cost : null; retPct = ret != null && cost ? ret / cost * 100 : null; }
   return { h, q, price, prev, cur, fx, value, day, dayPct, ret, retPct, cost, manual };
 }
 const visible = () => S.holdings.filter(h => S.depot === 'Alle' || (h.depot || 'Uden depot') === S.depot);
@@ -522,11 +535,13 @@ async function refresh(manual) {
   const res = await Promise.allSettled(syms.map(fetchQuote));
   const fails = res.map((r, i) => r.status === 'rejected' ? syms[i] : null).filter(Boolean);
   fails.forEach(sym => { if (S.quotes[sym]) S.quotes[sym].fail = true; });
-  for (const h of S.holdings) {
-    const q = S.quotes[h.sym];
-    if (h.retHint != null && !h.avg && q && !q.fail) { h.avg = +(q.price / (1 + h.retHint / 100)).toFixed(4); delete h.retHint; }
-  }
   await fetchFx().catch(() => {});
+  for (const h of S.holdings) {
+    const q = S.quotes[h.sym]; if (!q || q.fail) continue;
+    if (h.retHint != null && !h.avg && h.costDkk == null) { h.avg = +(q.price / (1 + h.retHint / 100)).toFixed(4); delete h.retHint; }
+    const fx = fxRate(q.cur);
+    if (h.qty == null && h.qtyFromDkk && fx) { h.qty = +(h.qtyFromDkk / (q.price * fx)).toFixed(6); delete h.qtyFromDkk; }
+  }
   busy = false; $('#refresh').classList.remove('spin');
   if (syms.length && fails.length === syms.length) lastError = navigator.onLine === false ? 'offline' : 'netværk';
   else { lastError = null; S.lastOk = Date.now(); }
@@ -567,7 +582,7 @@ function renderDetail() {
   const st = [
     ['Antal', h.qty != null ? num(h.qty, h.qty % 1 ? 4 : 0) : 'ikke angivet'],
     ['Værdi', r.value != null ? dkk(r.value) : '–'],
-    ['Gns. købskurs', h.avg ? `${num(h.avg)} ${r.cur}` : 'ikke angivet'],
+    h.costDkk != null ? ['Købt for', dkk(h.costDkk)] : ['Gns. købskurs', h.avg ? `${num(h.avg)} ${r.cur}` : 'ikke angivet'],
     ['Afkast', r.ret != null ? `<span class="${cls(r.ret)}">${sign(r.ret, 0)} DKK (${sign(r.retPct)}%)</span>` : r.retPct != null ? `<span class="${cls(r.retPct)}">${sign(r.retPct)}%</span>` : '–'],
     ['I dag', r.day != null ? `<span class="${cls(r.day)}">${sign(r.day)} DKK</span>` : '–'],
     ['Andel af portefølje', (() => { const t = S.holdings.map(calc).reduce((a, x) => a + (x.value || 0), 0); return r.value && t ? num(r.value / t * 100, 1) + '%' : '–'; })()],
@@ -655,6 +670,7 @@ function openEdit(id) {
   $('#eQty').value = h.qty != null ? num(h.qty, h.qty % 1 ? 4 : 0).replace(/\./g, '') : '';
   $('#eAvg').value = h.avg ? num(h.avg, 2).replace(/\./g, '') : '';
   $('#eRet').value = !h.avg && h.retHint != null ? num(h.retHint, 2) : '';
+  $('#eCost').value = h.costDkk != null ? num(h.costDkk, 2).replace(/\./g, '') : '';
   $('#eManual').value = h.manual != null ? num(h.manual, 2).replace(/\./g, '') : '';
   $('#editForm').querySelector('details').open = h.manual != null || (!!id && !h.sym);
   $('#edit').showModal();
@@ -692,11 +708,12 @@ $('#editForm').addEventListener('submit', async e => {
   if (!sym && manual == null) { $('#editForm').querySelector('details').open = true; toast('Angiv et symbol eller en manuel kurs'); return; }
   const prev = S.holdings.find(x => x.id === editId);
   const h = { ...(prev || { id: uid() }), sym, name, label: $('#eLabel').value.trim(), depot: $('#eDepot').value.trim(),
-    cur: $('#eCur').value, qty: parseNum($('#eQty').value), avg: parseNum($('#eAvg').value), manual };
+    cur: $('#eCur').value, qty: parseNum($('#eQty').value), avg: parseNum($('#eAvg').value), costDkk: parseNum($('#eCost').value), manual };
+  if (h.qty != null) delete h.qtyFromDkk;
   if (h.qty != null && h.qty < 0) h.qty = null;
   const retIn = parseNum($('#eRet').value);
   delete h.retHint;
-  if (!h.avg && retIn != null) {
+  if (!h.avg && h.costDkk == null && retIn != null) {
     if (sym && manual == null && !S.quotes[sym]) { try { await fetchQuote(sym); } catch (err) {} }
     const price = manual ?? S.quotes[sym]?.price;
     if (price) h.avg = +(price / (1 + retIn / 100)).toFixed(4); else h.retHint = retIn;
