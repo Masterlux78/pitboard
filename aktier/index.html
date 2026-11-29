@@ -282,14 +282,13 @@ const KEY = 'aktier.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
 function seed() {
   // Beholdning aflæst fra skærmbilleder (SJF Bank + endavu). Antal for SPOT er ukendt; 5 stk. ANT.
-  // endavu: købt for i alt i DKK fra transaktionslisten. Spotify-antal (brøkdel) udledes af
-  // værdien 444,83 DKK (345,74 DKK + 28,66 %) ved første live-kurs.
+  // endavu: antal og købt for i alt i DKK fra transaktionslisten og beholdningen.
   return {
     holdings: [
       { id: uid(), sym: 'SPKSJF.CO', label: 'SJF', name: 'SJF Bank A/S', depot: 'SJF Bank', cur: 'DKK', qty: 300, avg: null, manual: null },
       { id: uid(), sym: 'NOVO-B.CO', label: 'NOVO B', name: 'Novo Nordisk A/S B', depot: 'SJF Bank', cur: 'DKK', qty: 10, avg: null, manual: null },
       { id: uid(), sym: 'VWS.CO', label: 'VWS', name: 'Vestas Wind Systems A/S', depot: 'SJF Bank', cur: 'DKK', qty: 7, avg: null, manual: null },
-      { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: null, avg: null, manual: null, costDkk: 345.74, qtyFromDkk: 444.83 },
+      { id: uid(), sym: 'SPOT', label: 'SPOT', name: 'Spotify Technology', depot: 'endavu', cur: 'USD', qty: 0.1047, avg: null, manual: null, costDkk: 345.74 },
       { id: uid(), sym: 'ANT', label: 'ANT', name: 'Anthropic', depot: 'endavu', cur: 'USD', qty: 5, avg: null, manual: null, costDkk: 3259.50 },
     ],
     quotes: {},
@@ -311,6 +310,10 @@ if (!S.mig2) {
     if (h.sym === 'SPOT' && h.costDkk == null) { h.costDkk = 345.74; h.avg = null; delete h.retHint; if (h.qty == null) h.qtyFromDkk = 444.83; }
   }
   S.mig2 = true;
+}
+if (!S.mig3) {
+  for (const h of S.holdings) if (h.depot === 'endavu' && h.sym === 'SPOT') { h.qty = 0.1047; delete h.qtyFromDkk; }
+  S.mig3 = true;
 }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
