@@ -20,3 +20,14 @@ Det er et uofficielt fanprojekt og ikke tilknyttet Formula 1.
 - Aktier uden børsnotering kan få en manuel kurs.
 - Data gemmes kun i browseren. Brug Eksportér/Importér i menuen til backup og til at flytte mellem enheder.
 - På iPhone: Del → “Føj til hjemmeskærm”.
+
+### Stabile kurser: egen proxy (gratis, 5 min.)
+
+Yahoo tillader ikke, at en hjemmeside henter kurser direkte. Appen bruger derfor en gratis offentlig proxy (allorigins.win), men den fejler tit. Med din egen lille Cloudflare Worker bliver det stabilt:
+
+1. Opret en gratis konto på [dash.cloudflare.com](https://dash.cloudflare.com).
+2. Tryk [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/Masterlux78/pitboard/tree/main/worker) og følg trinene. Du kan også gå til **Workers & Pages → Create → Hello World**, trykke **Edit code**, indsætte indholdet af `worker/src/index.js` og trykke **Deploy**.
+3. Kopiér adressen, fx `https://aktier-proxy.dit-navn.workers.dev`.
+4. I appen: tryk **⋯** → **Egen proxy-URL**, indsæt adressen og luk menuen.
+
+Workeren henter kun fra Yahoo Finance og ligger inden for Cloudflares gratis kvote (100.000 kald om dagen).
