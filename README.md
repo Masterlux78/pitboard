@@ -2,6 +2,8 @@
 
 Et LED-display i browseren til Formel 1. Det viser nedtælling til næste session, seneste resultat, stillingen for kørere og konstruktører, live timing og race alerts (overhalinger, battles, safety car, VSC, rødt/grønt flag og målflag).
 
+Åbn den på **https://masterlux78.github.io/pitboard/**.
+
 Åbn siden i fuld skærm på en tablet eller en gammel skærm, og brug den som display på hylden.
 
 ## Data
